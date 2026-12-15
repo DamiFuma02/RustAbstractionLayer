@@ -1,0 +1,55 @@
+[package]
+name = "rust-abstraction-layer"
+version = "0.1.0"
+edition = "2026"
+resolver = "2"
+description = "Wireless Driver Abstraction Layer (ESP-NOW / LoRa / Wi-Fi HaLow) with the SAWL authenticated-encryption channel for ESP32 (ESP-IDF, std)."
+license = "MIT"
+readme = "README.md"
+keywords = ["esp32", "esp-now", "lora", "embedded", "cryptography"]
+categories = ["embedded", "cryptography", "network-programming"]
+
+[features]
+default = []
+# Demo peers (bins/examples) talk in plaintext instead of over SAWL.
+plaintext = []
+# Demo peers also open a LoRa (SX127x) link on the shared SPI bus.
+lora = []
+# Demo peers also open a Wi-Fi HaLow (NRC7292) link on the shared SPI bus.
+halow = []
+# Build ESP-IDF through PlatformIO instead of the native builder.
+pio = ["esp-idf-sys/pio"]
+
+[dependencies]
+# ---- Platform / wireless drivers (svc) ----
+esp-idf-hal = "0.45.2"
+esp-idf-svc = "0.51.0"
+esp-idf-sys = { version = "0.36.1", features = ["binstart", "native"] }
+heapless = "0.8.0"
+hex = "0.4.3"
+log = "0.4.27"
+sx127x_lora = "0.3.1"
+
+# ---- SAWL cryptography (crypto) ----
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+ed25519-dalek = "2.2.0"
+hkdf = "0.13.0"
+p256 = { version = "0.13", default-features = false, features = ["ecdh", "arithmetic", "pkcs8"] }
+postcard = { version = "1.0", features = ["alloc"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+serde = { version = "1.0", default-features = false, features = ["derive"] }
+serde-big-array = "0.5.1"
+serde_bytes = "0.11.19"
+sha2 = "0.11.0"
+zeroize = { version = "1.8.2", features = ["derive"] }
+
+[build-dependencies]
+embuild = { version = "0.32.0", features = ["espidf"] }
+
+[profile.dev]
+debug = true    # Symbols don't increase the size on flash
+opt-level = "z"
+
+[profile.release]
+opt-level = "s"
+lto = true

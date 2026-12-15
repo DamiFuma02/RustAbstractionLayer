@@ -1,0 +1,40 @@
+(* -lib sawl_lib.pvl *)  
+
+
+(* Script 1: key reveal possible at ANY time.
+   Properties: secrecy, KCI, UKS, non-vacuity, PCS (expected to fail).
+   Run: proverif -lib sawl_lib -in pitype sawl_hs.pv
+
+   ProVerif correspondence "e1 ==> e2" means e2 happened BEFORE e1 (mirrors #r < #i).
+   Escape clauses are limited to the parties involved (tighter than Tamarin's "any A").
+   True PFS (reveal AFTER establishment) is checked in sawl_hs_pfs.pv. *)
+
+(* 0. Non-vacuity: these MUST come out "false" (= reachable). *)
+query I: id, R: id, d: bitstring; event(CommitI(I, R, d)).
+query I: id, R: id, d: bitstring; event(CommitR(I, R, d)).
+
+(* 1. session_key_secrecy (+ uniqueness corollary via d) must hold*)
+query I: id, R: id, k: key;
+  event(SecretI(I, R, k)) && attacker(k)
+    ==> event(LtkReveal(I)) || event(LtkReveal(R)).
+query I: id, R: id, k: key;
+  event(SecretR(I, R, k)) && attacker(k)
+    ==> event(LtkReveal(I)) || event(LtkReveal(R)).
+
+(* 2. Entity authentication / KCI resistance must hold*)
+query I: id, R: id, d: bitstring;
+  event(CommitI(I, R, d)) ==> event(RunningR(I, R, d)) || event(LtkReveal(R)).
+query I: id, R: id, d: bitstring;
+  event(CommitR(I, R, d)) ==> event(RunningI(I, R, d)) || event(LtkReveal(I)).
+
+(* 3. uks_resistance must hold*)
+query I: id, R: id, I2: id, R2: id, d: bitstring;
+  event(CommitI(I, R, d)) && event(RunningR(I2, R2, d))
+    ==> (I = I2 && R = R2) || event(LtkReveal(I)) || event(LtkReveal(R)).
+
+(* 4. post_compromise_security -- EXPECTED TO FAIL *)
+query I: id, R: id, k: key;
+  event(SecretI(I, R, k)) && attacker(k) ==> false.
+
+process
+  ( !Register | !RevealLtk | !Initiator | !Responder )

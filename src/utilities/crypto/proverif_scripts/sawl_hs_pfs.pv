@@ -1,0 +1,22 @@
+(* -lib sawl_lib.pvl *)  
+
+(* Script 2: handshakes in phase 0, ALL long-term keys revealed in phase 1.
+   Properties: perfect forward secrecy (no escape clause), injective agreement.
+   Run: proverif -lib sawl_lib -in pitype sawl_hs_pfs.pv *)
+
+(* perfect_forward_secrecy must hold*)
+query I: id, R: id, k: key; event(SecretI(I, R, k)) && attacker(k) ==> false.
+query I: id, R: id, k: key; event(SecretR(I, R, k)) && attacker(k) ==> false.
+
+(* injective_agreement must hold *)
+query I: id, R: id, d: bitstring;
+  inj-event(CommitI(I, R, d)) ==> inj-event(RunningR(I, R, d)).
+query I: id, R: id, d: bitstring;
+  inj-event(CommitR(I, R, d)) ==> inj-event(RunningI(I, R, d)).
+
+(* non-vacuity: must come out "false" (= reachable) *)
+query I: id, R: id, d: bitstring; event(CommitR(I, R, d)).
+
+process
+  ( !Register | !Initiator | !Responder | (phase 1; !RevealLtk) )
+

@@ -1,0 +1,144 @@
+(* ==========================================================================
+   sawl_lib.pvl -- shared library: SAWL 3-way handshake (translation of 3wh.spthy)
+   Contains ONLY declarations and role macros (no queries, no main process).
+   Usage: proverif -lib sawl_lib -in pitype <script>.pv
+   Adversary: Dolev-Yao on public channel c (+ key reveal, enabled per script)
+   ========================================================================== *)
+
+free c: channel.
+
+(* ---------- Types ---------- *)
+type G.           (* P-256 group elements (ephemeral public keys, shared secret) *)
+type exponent.    (* ephemeral DH secrets *)
+type nonce.       (* 16-byte TRNG nonces *)
+type key.         (* symmetric keys: K_HS, K_session *)
+type sskey.       (* Ed25519 signing key  (long-term) *)
+type spkey.       (* Ed25519 verifying key (long-term) *)
+type id.          (* ECU identity = MAC address *)
+type proto.       (* ProtocolID: ESP-NOW / LoRa / HaLow *)
+
+(* ---------- Diffie-Hellman  (builtins: diffie-hellman) ---------- *)
+const g: G.
+fun exp(G, exponent): G.
+equation forall x: exponent, y: exponent; exp(exp(g, x), y) = exp(exp(g, y), x).
+
+(* ---------- Hash / HKDF  (h/1, hkdf/2 : one-way, collision-free) ---------- *)
+fun h(bitstring): bitstring.
+fun hkdf(G, bitstring): key.
+
+(* ---------- AEAD with Associated Data (XChaCha20-Poly1305) ----------
+   Tamarin used plain senc/sdec. Here AD is explicit, as in README Step 2/3:
+   AD = ProtocolID | MAC1 | MAC2 | ROLE                                        *)
+fun aenc(bitstring, key, bitstring): bitstring.
+reduc forall m: bitstring, k: key, ad: bitstring;
+      adec(aenc(m, k, ad), k, ad) = m.
+
+(* ---------- Signatures (builtins: signing) ---------- *)
+fun pk(sskey): spkey.
+fun sign(bitstring, sskey): bitstring.
+reduc forall m: bitstring, k: sskey; checksign(sign(m, k), pk(k)) = m.
+
+(* ---------- Domain-separation labels / constants ---------- *)
+const L_TRANSCRIPT: bitstring.   (* "SAWL_V1_TRANSCRIPT" *)
+const L_HSAUTH:     bitstring.   (* "SAWL_HS_AUTH"       *)
+const L_KEY:        bitstring.   (* "SAWL_V1_XCHACHA20_KEY" *)
+const CHIPID_I:     bitstring.
+const CHIPID_R:     bitstring.
+const ROLE_INIT:    bitstring.
+const ROLE_RESP:    bitstring.
+const ESPNOW: proto.
+const LORA:   proto.
+const HALOW:  proto.
+
+free A: id.
+free B: id.
+
+(* ---------- Provisioning state (private tables = NVS) ---------- *)
+table ltks(id, sskey).     (* !Ltk : private signing key             *)
+table pks(id, spkey).      (* !Pk  : trust allow-list (get_peer_public) *)
+
+(* ---------- Events (Tamarin action facts) ----------
+   d = (ProtocolID, ss, n_i, n_r)  : agreement data, identities carried separately *)
+event LtkReveal(id).
+event RunningR(id, id, bitstring).   (* (I, R, d) responder sent HS2 *)
+event CommitI (id, id, bitstring).   (* (I, R, d) initiator verified sigma_R *)
+event RunningI(id, id, bitstring).   (* (I, R, d) initiator sent HS3 *)
+event CommitR (id, id, bitstring).   (* (I, R, d) responder verified sigma_I *)
+event SecretI (id, id, key).         (* (I, R, k_sess) *)
+event SecretR (id, id, key).
+
+(* ================= Infrastructure rules ================= *)
+
+(* Register_Identity: one provisioned keypair per identity; pk is public *)
+let Register =
+  in(c, a: id);
+  get ltks(=a, k: sskey) in 0 else
+  new ltk: sskey;
+  insert ltks(a, ltk);
+  insert pks(a, pk(ltk));
+  out(c, pk(ltk)).
+
+(* Reveal_Ltk *)
+let RevealLtk =
+  in(c, a: id);
+  get ltks(=a, k: sskey) in
+  event LtkReveal(a);
+  out(c, k).
+
+(* ================= Protocol roles ================= *)
+
+(* Init_1 + Init_2 (merged: HS1 out, HS2 in, HS3 out).
+   (I,R,P) are chosen by the adversary = dispatcher MAC/protocol selection. *)
+let Initiator =
+  in(c, (I: id, R: id, P: proto));
+  get ltks(=I, ltkI: sskey) in
+  get pks(=R, pkR: spkey) in                 (* whitelist lookup *)
+  new xi: exponent;
+  new ni: nonce;
+  let pki = exp(g, xi) in
+  let ad  = (P, I, R) in                     (* ad_context *)
+  let h1  = h((L_TRANSCRIPT, ad, pki, ni, ROLE_INIT)) in
+  out(c, (pki, ni));                         (* HS1 *)
+  in(c, (pkr: G, nr: nonce, cr: bitstring)); (* HS2 *)
+  let ss  = exp(pkr, xi) in
+  let khs = hkdf(ss, (L_HSAUTH, ni, nr)) in
+  let h2  = h((h1, pkr, nr, ROLE_RESP)) in
+  let (=CHIPID_R, sigr: bitstring) = adec(cr, khs, (ad, ROLE_RESP)) in
+  if checksign(sigr, pkR) = h2 then          (* Eq(verify(sig_r,h2,pkR),true) *)
+  let h3   = h((h2, cr, ROLE_INIT)) in       (* Tamarin binds c_r; see notes   *)
+  let sigi = sign(h3, ltkI) in
+  let ci   = aenc((CHIPID_I, sigi), khs, (ad, ROLE_INIT)) in
+  let ksess = hkdf(ss, (L_KEY, ni, nr)) in
+  let d = (P, ss, ni, nr) in
+  event CommitI(I, R, d);
+  event RunningI(I, R, d);
+  event SecretI(I, R, ksess);
+  out(c, ci).                                (* HS3 *)
+
+(* Resp_1 + Resp_2 *)
+let Responder =
+  in(c, (I: id, R: id, P: proto));
+  get ltks(=R, ltkR: sskey) in
+  get pks(=I, pkI: spkey) in                 (* whitelist lookup *)
+  in(c, (pki: G, ni: nonce));                (* HS1 *)
+  new xr: exponent;
+  new nr: nonce;
+  let pkr = exp(g, xr) in
+  let ss  = exp(pki, xr) in
+  let khs = hkdf(ss, (L_HSAUTH, ni, nr)) in
+  let ad  = (P, I, R) in
+  let h1  = h((L_TRANSCRIPT, ad, pki, ni, ROLE_INIT)) in
+  let h2  = h((h1, pkr, nr, ROLE_RESP)) in
+  let sigr = sign(h2, ltkR) in
+  let cr  = aenc((CHIPID_R, sigr), khs, (ad, ROLE_RESP)) in
+  let d   = (P, ss, ni, nr) in
+  event RunningR(I, R, d);
+  out(c, (pkr, nr, cr));                     (* HS2 *)
+  in(c, ci: bitstring);                      (* HS3 *)
+  let (=CHIPID_I, sigi: bitstring) = adec(ci, khs, (ad, ROLE_INIT)) in
+  let h3 = h((h2, cr, ROLE_INIT)) in
+  if checksign(sigi, pkI) = h3 then
+  let ksess = hkdf(ss, (L_KEY, ni, nr)) in
+  event CommitR(I, R, d);
+  event SecretR(I, R, ksess).
+

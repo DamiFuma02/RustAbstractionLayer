@@ -1,0 +1,12 @@
+# IDE
+.idea
+.vscode
+
+# Build
+.embuild
+target
+partitions.bin
+Cargo.lock.bak
+
+# Other
+.DS_Store

@@ -1,0 +1,23 @@
+[build]
+# Uncomment the relevant target for your chip
+# target = "xtensa-esp32-espidf"   # ESP32
+# target = "riscv32imc-esp-espidf" # ESP32-C3
+# target = "xtensa-esp32s2-espidf" # ESP32-S2
+target = "xtensa-esp32s3-espidf"   # ESP32-S3
+
+[env]
+# Must match the target above
+# MCU = "esp32"
+# MCU = "esp32c3"
+# MCU = "esp32s2"
+MCU = "esp32s3"
+ESP_IDF_VERSION = "v5.4"
+ESP_IDF_PATH_ISSUES = "warn"
+
+[unstable]
+build-std = ["std", "panic_abort"]
+
+[target.'cfg(any(target_arch = "xtensa", target_arch = "riscv32"))']
+linker = "ldproxy"
+runner = "espflash flash --monitor"
+rustflags = ["--cfg", "espidf_time64", "-C", "default-linker-libraries"]

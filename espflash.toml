@@ -1,0 +1,11 @@
+baudrate = 1000000
+
+[idf_format_args]
+partition_table = "./partitions.csv"
+
+[flash]
+frequency = "80MHz"
+
+[[usb_device]]
+vid = "303a"
+pid = "1001"

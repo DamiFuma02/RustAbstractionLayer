@@ -1,0 +1,29 @@
+# Main task is the one that executes `main()`, while pthreads are all spawned FreeRTOS threads
+# Default stack size is 3K
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=10000
+CONFIG_PTHREAD_TASK_STACK_SIZE_DEFAULT=6000
+
+# FreeRTOS kernel tick frequency in Hz
+# This influences the granularity of `thread::sleep()`
+# Default is 100Hz
+CONFIG_FREERTOS_HZ=1000
+
+# Enable this to halt when panic
+# CONFIG_ESP_SYSTEM_PANIC=ESP_SYSTEM_PANIC_PRINT_HALT
+
+# Workaround for https://github.com/espressif/esp-idf/issues/7631
+# CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=n
+# CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=n
+
+# Log to JTAG
+# CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# Automatic rollback of failed OTA updates
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# Used for async SPI
+# CONFIG_SPI_MASTER_ISR_IN_IRAM=n
+
+# Enable detailed logging
+CONFIG_LOG_MAXIMUM_LEVEL_VERBOSE=y
+CONFIG_LOG_MAXIMUM_LEVEL=CONFIG_LOG_MAXIMUM_LEVEL_VERBOSE

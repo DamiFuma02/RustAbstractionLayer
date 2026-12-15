@@ -1,0 +1,156 @@
+theory SAWL_Handshake_4WH
+begin
+
+builtins: diffie-hellman, signing, symmetric-encryption, hashing
+
+restriction Equality:
+    "∀ x y #i. Eq(x,y) @ i ⇒ x = y"
+
+functions: hkdf/2
+
+// --- Infrastructure ---
+rule Register_Identity:
+  [ Fr(~ltk) ] --> [ !Ltk($A, ~ltk), !Pk($A, pk(~ltk)), Out(pk(~ltk)) ]
+
+rule Reveal_Ltk:
+  [ !Ltk(A, ltk) ] --[ LtkReveal(A) ]-> [ Out(ltk) ]
+
+// --- Handshake Rules ---
+
+// M1: Initiator -> Responder [pk_i, n_i]
+rule Init_1:
+  let pk_i = 'g'^~x_i
+      h1 = h(<'SAWL_V1_TRANSCRIPT', $ad_context, pk_i, ~n_i, 'ROLE_INIT'>)
+  in
+  [ Fr(~x_i), Fr(~n_i) ]
+  -->
+  [ Out(<pk_i, ~n_i>), State_Init_1($I, $R, $ad_context, ~x_i, ~n_i, h1) ]
+
+// M2: Responder -> Initiator [pk_r, n_r, senc(<ID, sig_r>, khs)]
+rule Resp_1:
+  let 
+    pk_r = 'g'^~x_r
+    ss = pk_i^~x_r
+    khs = hkdf(ss, <'SAWL_HS_AUTH', n_i, ~n_r>)
+    
+    h1 = h(<'SAWL_V1_TRANSCRIPT', <$ProtocolID, $I, $R>, pk_i, n_i, 'ROLE_INIT'>)
+    h2 = h(<h1, pk_r, ~n_r, 'ROLE_RESP'>)
+    
+    sig_r = sign(h2, ~ltk_r)
+    c_r = senc(<'CHIP_ID_R', sig_r>, khs)
+    ag_tuple = <$I, $R, $ProtocolID, ss, n_i, ~n_r>
+  in
+  [ In(<pk_i, n_i>)
+  , Fr(~x_r), Fr(~n_r)
+  , !Ltk($R, ~ltk_r)
+  , !Pk($I, pkI_ltk) 
+  ]
+  --[ Running($R, $I, ag_tuple)
+    , Honest($R), Honest($I) 
+    ]-> 
+  [ Out(<pk_r, ~n_r, c_r>), State_Resp_1($R, $I, <$ProtocolID, $I, $R>, ss, n_i, ~n_r, h2, c_r) ]
+
+// M3: Initiator -> Responder [senc(<ID, sig_i>, khs)]
+rule Init_2:
+  let ss = pk_r^~x_i
+      khs = hkdf(ss, <'SAWL_HS_AUTH', n_i, n_r>)
+      h2 = h(<h1, pk_r, n_r, 'ROLE_RESP'>)
+      payload_r = sdec(c_r, khs)
+      sig_r = snd(payload_r)
+      
+      h3 = h(<h2, c_r, 'ROLE_INIT'>)
+      sig_i = sign(h3, ~ltk_i)
+      c_i = senc(<'CHIP_ID_I', sig_i>, khs)
+      
+      ag_tuple = <$I, $R, ss, n_i, n_r>
+  in
+  [ In(<pk_r, n_r, c_r>), State_Init_1($I, $R, $ad_context, ~x_i, n_i, h1), !Ltk($I, ~ltk_i), !Pk($R, pkR_ltk) ]
+  --[ Eq(verify(sig_r, h2, pkR_ltk), true)
+    , Running($I, $R, ag_tuple) // Initiator is running, but not yet committed
+    , Honest($I), Honest($R)
+  ]->
+  [ Out(c_i), State_Init_2($I, $R, ss, n_i, n_r, khs, h3) ]
+
+// M4: Responder -> Initiator [senc(h3, khs)] (THE ACK)
+rule Resp_2:
+  let khs = hkdf(ss, <'SAWL_HS_AUTH', n_i, n_r>)
+      h3 = h(<h2, c_i, 'ROLE_INIT'>)
+      payload_i = sdec(c_i, khs)
+      sig_i = snd(payload_i)
+      
+      // The ACK plaintext is the final transcript hash h3
+      // We use a domain separator 'HS4_ACK' for the encryption
+      c_ack = senc(<'HS4_ACK', h3>, khs)
+      
+      k_sess = hkdf(ss, <'SAWL_V1_XCHACHA20_KEY', n_i, n_r>)
+      ag_tuple = <$I, $R, ss, n_i, n_r>
+  in
+  [ In(c_i), State_Resp_1($R, $I, $ad_context, ss, n_i, n_r, h2, c_r), !Pk($I, pkI_ltk) ]
+  --[ Eq(verify(sig_i, h3, pkI_ltk), true)
+    , Commit($R, $I, ag_tuple) // Responder commits after verifying M3
+    , Secret($R, $I, k_sess)
+    , Honest($I), Honest($R)
+  ]->
+  [ Out(c_ack), !SessionKey($R, $I, k_sess) ]
+
+// Final Step: Initiator receives M4 and completes
+rule Init_3:
+  let 
+      // Initiator decrypts the ACK and verifies it contains the expected h3
+      payload_ack = sdec(c_ack, khs)
+      k_sess = hkdf(ss, <'SAWL_V1_XCHACHA20_KEY', n_i, n_r>)
+      ag_tuple = <$I, $R, ss, n_i, n_r>
+  in
+  [ In(c_ack), State_Init_2($I, $R, ss, n_i, n_r, khs, h3) ]
+  --[ Eq(payload_ack, <'HS4_ACK', h3>) // Verification of the ACK
+    , Commit($I, $R, ag_tuple)        // Initiator finally commits
+    , Secret($I, $R, k_sess)
+    , Honest($I), Honest($R)
+  ]->
+  [ !SessionKey($I, $R, k_sess) ]
+
+// --- Security Lemmas ---
+
+// 1. Session Key Secrecy
+lemma session_key_secrecy:
+  all-traces
+  "∀ I R k #i. Secret(I, R, k) @ #i
+  ⇒ ¬(∃ #j. K(k) @ #j)
+    ∨ (∃ A #r. LtkReveal(A) @ #r ∧ #r < #i)"
+
+// 2. Injective Agreement (Now stronger due to 4WH)
+lemma injective_agreement:
+  all-traces
+  "∀ I R data #i. Commit(I, R, data) @ #i
+  ⇒ (∃ #j. Running(R, I, data) @ #j ∧ j < i)
+    ∧ ¬(∃ I2 R2 #i2. Commit(I2, R2, data) @ #i2 ∧ ¬(#i2 = #i))
+    ∨ (∃ A #r. LtkReveal(A) @ #r ∧ #r < #i)"
+
+// 3. Perfect Forward Secrecy (PFS)
+lemma perfect_forward_secrecy:
+  all-traces
+  "∀ I R k #i. Secret(I,R, k) @ #i
+  ⇒ ¬(∃ #j. K(k) @ #j)
+    ∨ (∃ A #r. LtkReveal(A) @ #r ∧ #r < #i)"
+
+// 4. Key Compromise Impersonation (KCI) Resistance
+lemma kci_resistance:
+  all-traces
+  "∀ I R data #i. Commit(I, R, data) @ #i
+  ⇒ (∃ #j. Running(R, I, data) @ #j ∧ j < i)
+    ∨ (∃ A #r. LtkReveal(A) @ #r ∧ #r < #i ∧ A = R)"
+
+// 5. Unknown Key Share (UKS) Resistance
+lemma uks_resistance:
+  all-traces
+  "∀ I R data #i. Commit(I, R, data) @ #i
+  ⇒ ¬(∃ R2 #j. Running(R2, I, data) @ #j ∧ ¬(R = R2))
+    ∨ (∃ A #r. LtkReveal(A) @ #r ∧ #r < #i)"
+
+// 6. Session Key Uniqueness
+lemma session_key_uniqueness:
+  all-traces
+  "∀ I1 R1 k #i. Secret(I1, R1, k) @ #i
+  ⇒ ¬(∃ I2 R2 #j. Secret(I2, R2, k) @ #j ∧ ¬(#i = #j))"
+
+end
