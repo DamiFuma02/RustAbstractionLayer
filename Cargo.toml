@@ -1,7 +1,7 @@
 [package]
 name = "rust-abstraction-layer"
 version = "0.1.0"
-edition = "2026"
+edition = "2021"
 resolver = "2"
 description = "Wireless Driver Abstraction Layer (ESP-NOW / LoRa / Wi-Fi HaLow) with the SAWL authenticated-encryption channel for ESP32 (ESP-IDF, std)."
 license = "MIT"
