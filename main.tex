@@ -1,0 +1,566 @@
+\documentclass[12pt,a4paper]{book}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{caption}
+\usepackage{fancyhdr}
+\usepackage{hyperref}
+\usepackage{longtable}
+\usepackage{geometry}
+\usepackage{setspace}
+\usepackage{lipsum}  % per generare testo di esempio
+\usepackage{biblatex}
+\usepackage{booktabs}
+\usepackage{tabularx} % Required for automatic width adjustment
+\usepackage{listings}
+\usepackage{xcolor}
+
+
+% Margini personalizzati
+\geometry{
+  top=2.5cm, 
+  bottom=2.5cm, 
+  left=2cm, 
+  right=2cm
+}
+
+% Rientro e interlinea
+\setlength{\parindent}{1cm}  % rientro del primo paragrafo
+\setlength{\parskip}{0cm}    % nessuno spazio tra i paragrafi
+\onehalfspacing             % interlinea 1.5
+\setlength{\oddsidemargin}{0.5cm} % margine sinistro per pagine dispari
+\setlength{\evensidemargin}{0.5cm} % margine destro per pagine pari
+
+% Impostazioni dei titoli
+\makeatletter
+\def\chapter{\clearpage
+  \@afterindentfalse
+  \secdef\@chapter\@schapter}
+\def\@chapter[#1]#2{
+  \refstepcounter{chapter}
+  \chaptermark{#2}
+  \addcontentsline{toc}{chapter}{#1}
+  \begin{center}
+    \bfseries\huge #2
+  \end{center}
+  \vskip 1.5em
+}
+\makeatother
+
+% Numerazione delle pagine
+\fancypagestyle{plain}{%
+  \fancyhf{} % Pulisce intestazioni e piè di pagina
+  \fancyfoot[C]{\thepage} % Numero pagina al centro del piè di pagina
+  \renewcommand{\headrulewidth}{0pt} % nessuna linea in testa
+  \renewcommand{\footrulewidth}{0pt} % nessuna linea in fondo
+}
+
+% Impostazioni didascalie per figure e tabelle
+\captionsetup[figure]{font=small} % Didascalie delle figure (font 10pt)
+\captionsetup[table]{font=small}  % Didascalie delle tabelle (font 10pt)
+
+% Bibliografia
+\addbibresource{bibliografia.bib}  % Percorso al file .bib della bibliografia
+
+\begin{document}
+
+\begin{titlepage}
+   \vspace*{\stretch{1.0}}
+   \begin{center}
+      \Large\textbf{Custom wireless protocol for secure/insecure data exchange in Formula Student's vehicle}\\
+      \large\textit{Fumagalli Damiano}
+   \end{center}
+   \vspace*{\stretch{2.0}}
+\end{titlepage}
+
+
+% Indice dei capitoli
+\tableofcontents
+
+% Capitolo 1
+\chapter{Introduction}
+
+The concept of distributed systems refers in general to a system of heterogeneous devices connected using a network.
+Depending on the various communication mediums and techniques a single system can be exposed to different kinds of vulnerabilities.
+This paper goal is to define the motivation and application contexts (chapter 1), the system model and requirements (chapter 2), the related work and communication technology selections (chapter 3-5) and after the implementation (chapter 6) evaluate the security aspects and establish the conclusions (chapter 7-8).
+
+
+\section{Motivation and Application Context}
+
+Inside a single vehicle there can be even one hundred ECUs (Electronic Control Units) that are responsible to gather, process and communicate the data inter or intra-vehicle.
+In this paper the goal is to analyze the logical and physical model of communication used by the UniUD E-Racing Formula Student's vehicle.
+The team's electronic department chooses hardware (controllers or CPUs with sensors and communication devices) and software components (programming languages, infrastructure, ...) in order to achieve the best performances while respecting all the rules imposed by the Formula Students competition.
+
+
+\section{Problem statement and research question}
+
+Inside the vehicle there are various ECUs (esp32) with different goals (brain, steering wheel, cooling, low voltage BMS and high voltage BMS and telemetry) communicating intra-vehicle using the physical CAN bus.
+As the name suggest the telemetry is the one responsible for the communication with the outside world, sending data to a dedicated ECU called bridge.
+This last will be connected via USB to a desktop PC with a custom application that is reading the temporal data and publishing it into a remote time series database managed by the team under the supervision of the university. \\
+The focus of the paper is the choice made of the communication technology and frameworks (secure or insecure) used for the wireless communication between telemetry and bridge.
+Obviously a wireless medium is required since during the competition the car will race into the track and it can't be possible to have a cabled connection with the bridge ECU. 
+
+
+% Capitolo 2
+\chapter{System Model and Requirements}
+
+Each ECU represents a ESP32-S3/ESP32-C6 microcontroller with $\simeq4MB$ of flash memory, used for the high compatibility across different hardware devices, using GPIO or SPI, and software programming languages on figure \ref{fig:programminglanguages}, including C/C++, Rust and other embedded dedicated languages (micropyhon, tinygo, ...) .
+Based on the context of application (real-time data process with sensor interactions) on of the best choices was Rust language \cite{rust_paper} due to advantages in terms of energy, time and resources consumption compared to other programming languages.
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=0.5\linewidth]{programming_languages.png}
+    \caption{Normalized Global results for energy time and memory}
+    \label{fig:programminglanguages}
+\end{figure}
+
+
+\section{End-to-end data path}
+
+The wireless communication is necessary in two main situations. 
+The first one is when the car is actually ready to drive, so the low voltage system is powering all the ECUs and the high voltage battery is installed in order to give the power to the powertrain system (inverter and electric motor), in this case the telemetry is actually communicating with the bridge ECU. \\
+The second situation is when the high voltage battery is disconnected to the vehicle and put inside the charging station. When this happens, the TSAC unit (high voltage BMS ECU) is the one communicating with the bridge in order to store the temporal data during the charging phase. \\
+The wireless communication protocol implemented will be capable of handling both secure (cryptography and network security tools) and insecure data transfer.
+
+\section{Threat model and trust assumptions}
+
+As mentioned before, the intra-vehicle communication is realized using the physical CAN bus. 
+This medium and all the connected ECU's are't easily accessible from outside the vehicle due to the imposed requirements and also for safety purposes.  \\
+Each ECU has USB-c or UART interfaces, also not easily accessible from the outside, from which the firmware developer can actually interact in order to flash the code to be executed. 
+For the telemetry, bridge and TSAC unit ECUs he has the choice of which type of tramission to use (secure or insecure). 
+There's also the assumption that to flash the code you need a sort of authentication, in order to prevent other people to flash malicious code. \\
+In order to implemented the next cited security goal there are also the assumptions that long-term identity keys are provisioned inside the Non Volatile Storage (NVS) and stored inside a white-list dedicated for a specific ECU (e.g the bridge can accept only the telemetry and TSAC unit).
+Recall also that esp32 contains a True Random Number Generator (sampling thermal noise) and not a Pseudo RNG like in all the modern CPUs. \\
+Finally, as in all the modern network security systems, the wireless communication medium is assumed to represent a Dolev-Yao model, in which an attacker has both passive (eavesdropping) and active capabilities (tampering, injecting, replay, ...).
+
+
+\section{Security goals}
+
+The table below lists all the essential (E) and desirable (D) security goals to be integrated in the system.
+Some of these notions are definable using logic and formal languages (Tamarin and ProVerif) in order to use exhaustive symbolic model checking, discussed in detail in the chapter 7 related to security evaluation.
+
+\begin{table}[htbp]
+\centering
+\caption{Security Requirements and Goals}
+\label{tab:security-goals-list}
+\small
+\begin{tabularx}{\textwidth}{lll}
+\toprule
+\textbf{ID} & \textbf{Goal} & \textbf{Class} \\
+\midrule
+SG-1 & Mutual entity authentication against a static, pre-provisioned trust list & Essential \\
+SG-2 & Confidentiality of telemetry payloads against a passive RF observer & Essential \\
+SG-3 & Per-packet integrity and origin authenticity & Essential \\
+SG-4 & Replay resistance (sliding window and fresh nonces/epochs) & Essential \\
+SG-5 & Forward secrecy & Essential \\
+SG-6 & Resistance to KCI, UKS, and reflection attacks & Essential \\
+SG-7 & Binding of traffic to the medium and link & Essential \\
+SG-8 & Binding of sessions to physical silicon (anti-cloning) & Desirable \\
+SG-9 & Traffic-analysis resistance (constant frame size, hidden MACs) & Desirable \\
+SG-10 & Availability of the handshake under flooding & Desirable \\
+SG-11 & Post-compromise recovery and fleet-wide revocation & Desirable \\
+SG-12 & Post-quantum resistance of long-term identity keys & Desirable \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+
+
+
+
+
+
+
+% Capitolo 3
+\chapter{Background and Related Work}
+
+Using formal specifications one can actually create a bidirectional programming language $\iff$ formal language intersection in order to define a model and then choose the best software implementation or the other way around, so based on a concrete implementation define its formal counterpart in order to check it.
+This bidirectional approach is still work in progress \cite{semmelrock2026learningsolveoptimizeevolving} by numerous studies regarding the role of LLMs in the translation.
+There are also some open source tools to convert rust language into different kinds of formal languages, analyzed in the following paper \cite{cryptoeprint:2025/980}. \\
+Since the entire system is constrained by lots of requirements coming from official rules of Formula Student competition and by datasheets of hardware devices and software limitation the whole system is in a constant work in progress status in order to adapt constantly to the new specifications.
+
+
+\section{Standards-based secure transports}
+
+One of the main things to take into account while developing a security protocol is that there are already lots of existing protocols in the industry, some of them considered also as standards due to the high security integrated.
+Also the idea is to consider also at which level of the TCP/IP model the protocol will operate, more closer to the physical transport or to the abstract application level.
+\begin{itemize}
+    \item \textbf{TLS 1.3:} Designed for reliable and IP-based byte streams with heavy PKI (Public Key Infrastructure) reliance. It is unsuitable for constrained, non-IP radio frames where packet fragmentation and flow control are not natively supported.
+    \item \textbf{DTLS 1.3:} Adapts TLS for datagrams with DoS protection (stateless cookies) and retransmission timers. However, the handshake overhead is significant for low-bandwidth LoRa links, and it lacks hardware-level session binding.
+    \item \textbf{EDHOC + OSCORE:} The most promising standard for constrained environments. While it offers a compact exchange and security for CoAP, it is architecturally tied to the request-response model and doesn't include semantics for hardware (silicon) binding.
+\end{itemize}
+
+
+\section{Lightweight frameworks and vehicular security}
+
+\begin{itemize}
+    \item \textbf{Noise:} A flexible framework for constructing handshakes. It matches the project's provisioning model (Noise KK) but requires the developer to manually implement framing, nonces, and hardware-binding.
+    \item \textbf{WireGuard:} Highly efficient with strong DoS protection, but fundamentally acts as a Layer-3 VPN requiring an IP stack.
+    \item \textbf{AUTOSAR SecOC:} The current industry standard for vehicular communication. It is optimized for wired CAN buses but fails to provide modern security properties such as forward secrecy or per-device authentication, rendering it insufficient for open RF links.
+\end{itemize}
+
+
+\section{Existing protocols}
+
+The following table summarises the state of the art protocols constraints satisfactions.
+One can easily see that none of them is actually providing all the requirements defined.
+
+
+\begin{table}[h]
+    \centering
+    \begin{tabular}{lcccccc}
+        \toprule
+        Requirement & TLS 1.3 & DTLS 1.3 & EDHOC+O & Noise KK & WG & SecOC \\
+        \midrule
+        Mutual auth + forward secrecy & A & A & A & A & A & C \\
+        Works without IP/TCP/PKI & C & B & B & A & C & A \\
+        Silicon binding & C & C & B & C & C & C \\
+        Fixed-size frames & C & B & B & B & C & C \\
+        Send buffering & C & C & C & C & C & C \\
+        Stateless DoS cookie & D & A & B & C & A & C \\
+        In-place rekey/resumption & A & A & C & C & A & D \\
+        Standardised/Reviewed & A & A & A & B & B & A \\
+        \bottomrule
+    \end{tabular}
+    \caption{A = Provided, B = Partial or via extension, C = Absent, D = Not Applicable}
+\end{table}
+
+% Capitolo 4
+\chapter{Wireless Technology Selection}
+
+
+
+
+\section{Wireless Link-Layer Security}
+
+
+\begin{itemize}
+    \item \textbf{Wi-Fi family} (WEP, WPA2, WPA3, ESP-NOW): WEP is one the first protocols for wireless security using RC4, but due to the small key space nowadays it's considered insecure. WPA2 represent's an evolution of the previous, but doesn't provide forward secrecy (one of the mandatory security requirements) and it's vulnerable to dictionary attacks. The current standard is WPA3 that provides AEAD and introduces Simultaneous Authentication of Equals to prevent dictionary attacks. ESP-NOW protocol integrates a weak built-in security using AES-CCM that doesn't also provide forward secrecy.
+    \item \textbf{IEEE 802.15.4 family} (Zigbee, Thread and Z-Wave): These protocols rely on AES-CCM* for frame protection but delegate the key establishment to the upper layers. 
+    They generally use a network-wide symmetric key where the compromise of a single node can jeopardize the entire network. 
+    Thread utilizes EC J-PAKE for commissioning, while Zigbee and Z-Wave rely on centralized trust centers or ECDH key agreement.
+    \item \textbf{Short-Range PAN Radios} (BLE and UWB): BLE uses ECDH key agreement and AES-CCM for the encryption but it doesn't provide forward secrecy in general, only for the pairing event. UWB enhances security via scrambled timestamps to resist relay attacks, relevant for vehicle access control when combined with BLE.
+    \item \textbf{Low-Power Wide-Area and Cellular}: LoRaWAN uses root keys with OTAA or ABP activation, replay protection is vulnerable to counter-reuse. and it lacks end-to-end secrecy and forward secrecy. LTE-M, NB-IoT and 5G employs robust SIM-based mutual authentication (AKA), but the security is entirely dependent on the carrier infrastructure and subscription model.
+    \item \textbf{Vehicular wireless security}: V2X security signs every broadcast message with ECDSA and uses short-lived pseudonym certificates from a dedicated PKI to protect privacy, so it targets authenticity of open broadcasts rather than confidentiality, depending also on certificate issuance and revocation infrastructure.
+\end{itemize}
+
+
+\begin{table}[h]
+\centering
+\small
+\setlength{\tabcolsep}{4pt} % Reduce internal padding slightly
+\begin{tabularx}{\textwidth}{l X l l l}
+\toprule
+\textbf{Protocol} & \textbf{Key Est. \& Auth} & \textbf{Forward Secrecy} & \textbf{Data Prot.} & \textbf{Infrastructure} \\
+\midrule
+WPA2-Personal & PSK, 4-way handshake & No & AES-CCMP & AP \\
+WPA3-Personal & Password-based (SAE) & Yes & CCMP/GCMP & AP \\
+ESP-NOW & Pre-shared keys & No & AES-CCM & None \\
+802.15.4 / Thread & Net key; EC J-PAKE & No & AES-CCM* & Coord. \\
+BLE (Secure Conn.) & ECDH P-256 & Pairing & AES-CCM & None \\
+LoRaWAN & Root key, OTAA/ABP & No & AES-CMAC/CTR & Gateway \\
+IEEE 1609.2 (V2X) & ECDSA certificates & N/A & Signatures & PKI \\
+5G / LTE (AKA) & SIM-based root key & No & Carrier-def. & Carrier \\
+\bottomrule
+\end{tabularx}
+\caption{Summary of Link-Layer Security Standards}
+\label{tab:wireless-security-summary}
+\end{table}
+
+\newpage
+
+\section{Comparative evaluation }
+
+Among the previous list of wireless protocols, only the following are actually been considered in the next analysis due to the imposed requirements. \\
+The current implementation of the protocol actually supports only ESP-NOW, HaLow and LoRa but the LTE integration is currently work in progress. \\
+Remember that the wireless communication can actually be used for two main purposes. \\
+In the first case when a real-time long range communication is needed between the running car and the bridge the best protocol choices are ESP-NOW and HaLow. 
+Recall that ESP-NOW is more vulnerable to interferences due to the common band used by many devices simultaneously. \\
+In the other case also BLE can be considered because of the short range and similar bitrate of ESP-NOW.
+The LoRa protocol can be used for example for firmware update over the air that doesn't actually need a real-time precision, it can be used to send data from very far away when the car is not moving.
+
+
+\begin{table}[h]
+    \centering
+    \begin{tabular}{llllll}
+    \toprule
+     & \textbf{ESP-NOW} & \textbf{Wi-Fi HaLow} & \textbf{LoRa} & \textbf{BLE} & \textbf{LTE} \\
+    \midrule
+    Band & 2.4 GHz & Sub-GHz & Sub-GHz & 2.4 GHz & Multi \\
+    Max bit rate & $\approx$4 Mbps & $\approx$15 Mbps & $\approx$50 kbps & $\approx$1-2 Mbps (PHY) & 100 Mbps+ \\
+    Max MTU & 250 B & 1500 B & 222 B & 247 B & 1500 B \\
+    Nominal range & $\approx$200 m & $\approx$1 km & $\approx$5 km+ & $\approx$100 m & 10 km+ \\
+    Interface & Internal & External & External & Internal & External \\
+    Addressing & MAC (L2) & MAC (L2) & Software & GATT Handles & IP / PDP \\
+    \bottomrule
+    \end{tabular}
+    \caption{Comparison  RF segment characteristics.}
+\end{table}
+
+
+% Capitolo 5
+\chapter{The IP versus Non-IP Design Decision}
+
+The most consequential architectural choice in this work is to run the security layer directly on link-layer frames rather than on an IP stack.
+This actually is responsible for non considering the standard transport protocols cited in the chapter 3.1.
+This chapter summarizes the architectural options, the pros and cons and final decisions taken based on the requirements and security goals.
+
+\section{Advantages of operating below IP}
+
+While operating directly at level 2 (data link layer) there's no need of the IP and Transport layer overhead, e.g. using IPv6 + UDP there's a total of 48Bytes of header. \\
+If the system introduces also a secure communication there must be also an header for the secure data exchange, using DTLS it reaches 20 Bytes (4B for the header and 16B for the integrity tag). \\
+Another important advantage comes from the reduction of the attack surfaces, since the actual communication channel is localized and not accessible remotely using the network infrastructure.
+
+
+
+
+\section{Costs of operating below IP}
+
+Operating below the IP layer eliminates the overhead of standard network stacks but imposes significant architectural costs by abandoning mature
+ecosystem support.  \\
+The design loses access to standard tools like automated scanners, protocol dissectors, and established PKI infrastructure, so the project must rely on manually managed key lifecycles and custom-built cryptographic compositions. 
+These compositions must be implemented correctly in order to prevent as much as possible potential side-channel attacks. \\
+Fixing frame sizes and omitting fragmentation and routing makes the design gain simplicity and security against certain injection attacks while loosing scalability. 
+The protocol incurs a heavy maintenance because any modification to the handshake or dispatcher requires re-validating the symbolic models in Tamarin and ProVerif, which already struggles to perfectly mirror the underlying implementation due to the symbolic nature of the formal models. \\
+Operating using the IP stack can actually consent both telemetry and TSAC unit to directly publish their data into the remote server, without the need of the bridge ECU to communicate with the PC (with access to internet).
+
+
+
+% Capitolo 6
+\chapter{Security Architecture: SAWL and WDAL}
+
+The security architecture is divided into two main components.
+\begin{itemize}
+    \item The WDAL (Wireless Driver Abstraction Layer) is the dispatcher responsible to send the data using the chosen protocols. 
+    This layer receives stream of bytes, not caring about the actual meaning of the content, this means that it can operate on top or not of the SAWL depending on the developer choice of secure or insecure communication.
+    \item The SAWL (Secure Automotive Wireless Link) implements all the network security and cryptography primitives in order to integrate all the security aspects and constraints.
+\end{itemize}
+
+
+
+\section{SAWL handshake}
+
+The handshake is a SIGMA-style signed Diffie–Hellman exchange. 
+Both parties hold each other's long-term Ed25519 keys inside the white-list (stored in the esp32 NVS) used to provide authenticity and non repudiations during the key exchange, preventing the man in the middle attack. \\
+The goal of the handshake it to establish a secure unidirectional session between two peers, one acting as the initiator (I) and the other as a responder (R). 
+So when a device (I) wants to send data to another (R) it stores the current payload (plaintext) into a buffer with limited capacity until the handshake phase is terminated. \\
+\begin{itemize}
+    \item Each device has different states for the sessions: Uninitialized (representing handshake not yet started), SentStepN (representing the state reached after sending the HS-N packet) and finally Established.  Recall that a single device can act as both I and R, so it must store the session state for each role. 
+    \item In order to prevent Denial of Service attacks caused by packet handshake packets flooding the system integrates a measure to keep track of the timestamp in which a particular step $N$ of the handshake is received. 
+    \begin{itemize}
+        \item For each handshake packet measure empirically the time required to process it correctly.
+        \item Upon receiving a step $N$ of the handshake the ECU needs to wait for a timeout that is the sum of the time required for all handshake packets from 1 up to $N$, e.g. to process the next packet 2 the system will need to wait the time of the 1st packet + the time of the 2nd.
+    \end{itemize}
+\end{itemize}
+
+There are two different versions of the handshake protocol, one requiring 3 packets and the other 4.
+Both procedures have been modelled and checked using Tamarin and ProVerif, as explained in detail in the related section about security evaluation.
+
+\begin{enumerate}
+    \item Step-1 $(I \to R)$: Initiator must be in state Uninitialized. It generates an ephemeral pair $(pk_I,sk_I)$ and a random nonce $n_I$ and creates the packet $HS1=[pk_I,n_I]$, used to update the current handshake transcript, sending it to $R$.
+    \item Step-2 $(R \to I)$: Responder must be in state Uninitialized upon receiving HS1. It generates an ephemeral pair $(pk_R,sk_R)$ and a nonce $n_R$, computes the shared secret $Z_{Handshake}$ (for the handshake cipher) depending on $pk_I$, its own $sk_R$ and a key derivation function, signs the current handshake transcript (up to HS1) and append it to its own chip ID and finally it encrypts using AEAD the whole content using as nonce $n_{HS}$ a combination of $n_I,n_R$. 
+    The HS2 packet will contain the ephemeral $pk_R$, the random nonce $n_R$ and the whole AEAD-packet ($n_{HS}$,content,$tag$).   
+    Now depending on the 3wh or 4wh chosen logic the responder will be set to state Established or SentStep2 respectively. 
+    \item Step-3 $(I \to R)$: Initiator must be in state SentStep1 in order to receive correctly HS2. It reads the $pk_R$ and $n_R$ values from which determine the shared secret $Z_{Handshake}$ and the $n_{HS}$ with which decrypt the ciphertext and obtain the other peer chip ID after verifying the correctness of the signature based on its own transcript up to HS1. If the decryption and the verification phases are successfull it will start to generate the HS3 packet. This will only contain an encrypted AEAD-packet where the plaintext is composed by its own chip ID and the signature of the transcript up to HS2. Now after updating the transcript up to HS3 it generates the shared secret used for the session $K_S$ depending again on the shared secret computed by diffie-hellman and using key derivation function using nonces and handshake transcripts as additional parameters.
+    Now depending on the 3wh or 4wh chosen logic the initiator will be set to state Established or SentStep3 respectively. In the first case he can already start to send the packets using the secure session, in the other it must wait for the 4th ACK packet incoming from the responder.
+    \item (Optional ACK) Step-4 $(R \to I)$: if the 4WH is chosen the responder will send back an ACK in order to signal to the initiator that it has correctly received the HS3 packet. If it's not chosen the initiator can actually start to send packets after sending the HS3 packet, not knowing if the receiver has actually received it, causing a potential delay in the communication since the packets can be buffered indefinitely because the responder never terminates the handshake phase.
+\end{enumerate}
+
+
+Since there are no transmission control functionalities, the best choice is to use the 4WH. 
+In this way the initiator will receive the fourth ACK packet from the responder, communicating the correct reception of the third handshake packet, signaling that the session has been successfully established in both peers. \\
+Using the 3WH it's possible that the third packet doesn't reach the responder never establishing the session on its side, so the initiator will start sending the actual encrypted data that will be lost.
+
+\section{SAWL data layer}
+
+
+The chosen way to implement both confidentiality and integrity of the ciphertext is the symmetric AEAD encryption, using xchacha20poly1305, that requires
+\begin{itemize}
+    \item AD (associated data) is composed by Wireless Protocol ID (binding to traffic medium requirement), MAC addresses of both initiator and responder, handshake transcript, initiator and responder chip IDs (identity and hardwre binding) and the role ID (to prevent reflection attacks). 
+    \item 16Bytes tag for the ciphertext integrity 
+    \item The 24Bytes nonce is actually divided the leftmost 8Bytes representing a counter and the remaining rightmost 16Bytes are actually random values. The counter is used to prevent replay attacks (after integrating a sliding window logic inside the software).
+    \begin{itemize}
+        \item The 64bit counter is divided into the leftmost $64-N$ bits representing the epoch counter (obtained like session id and session key using a KDF) and the rightmost $N$ bits representing the actual the monotonic counter, starting from 0 and reaching at most $2^{N}-1$.
+        \item The value of $N$ determines the total number of counters available in a single session, so the number of possible packets to be sent. $N[bit] = \lceil \log_2(T_{max}[s]R_{max}[pkt/s])\rceil$ where $T_{max}[s]$ is the expected/desired duration of a single session and $R_{max}[pkt/s]=\frac{\text{Bitrate[bit/s]}}{MTU[bit/pkt]}$ is the packet rate (packets/s) that depends on the bitrate of the chosen protocol and the packet size in bits.
+        \item When the counter reaches the maximum value (epoch + $2^{N}-1$) the current session is dropped and another one must be initialized executing again the handshake mechanism. This is an important difference with respect to TLS protocol in which the next session key is established via a KDF from the current session key, making the next session depending on the current. In the current logic each session is created via a separate handshake, that uses different ephemeral keys and so the session keys are independent from one another. 
+    \end{itemize}
+\end{itemize}
+
+The total transmission overhead of the SAWL protocols amounts to 40Bytes (nonce + tag). 
+As mentioned before operating below stack IP removes in total 48Bytes (network layer) and 20Bytes for the security overhead, making in total 68Bytes, that is more with respect to the SAWL 40Bytes. \\
+The handshake phase is used to established a secure unidirectional session between two peers, one initiator sending the data and one responder receiving it.
+The unidirectional approach is necessary in order to prevent reflection during the secure communication, since without it a SAWL packet can actually be reflected to the sender and decrypted correctly, making it accept the content that was not intended for it.
+
+
+
+\section{WDAL dispatcher}
+
+The goal of this layer is to send and receive secure, insecure or handshake payloads identified by a packet id and forward them into the correct driver (one for each implemented protocol).
+Depending on the chosen wireless there could be some additional software headers used to correctly manage all the situations:
+\begin{itemize}
+    \item ESP-NOW (Native WiFi L2): the encapsulation is handled at hardware level by the internal components of the esp32 module adding in total 43Bytes for standard IEEE 802.11 Vendor Specific Action frame overhead and ESP-NOW payload content header. Recall that the first byte of the payload must represent the packet id.
+    \item LoRa lacks native addressing and so there must be an additional software overhead in order to implement peer to peer and also the optional security. The overhead consists in 1 byte for the packet type and for insecure/handshake packets add the two MAC addresses of source and destionation (12Bytes) while for secure packet use an 8Bytes SessionID. So the overhead can be 9Bytes or 13Bytes.
+    \item HaLow requires and external module with an SPI adaptation layer of 8Bytes and the 802.11ah MAC header of 24Bytes produced by the module, reaching a total of 32Bytes. If the packet is secure other then the packet type byte there must be also the 8Bytes field for the session id.
+\end{itemize}
+
+Each ECU is actually able to support at the same time all the protocols dispatchers, each one running on a separate thread, in order to potentially implement different kinds of transmissions depending on the usage, context and frequency of transmission, e.g. LoRa is suitable for low rate data whether ESP-NOW and HaLow are more suitable for telemetry purposes due to higher bitrates. \\
+In order to implement this strategy each program contains an HashMap that associates to each protocol id a list of mac addresses and boolean flags (secure or insecure communication). 
+If the secure communication is required then each esp32 must also contain the peer long term public key, that is used for the digital signatures during the handshake.
+Note that the MAC address is used even if the underline wireless protocol doesn't actually need it, in order to identify the ECUs inside the network.  
+
+\begin{itemize}
+    \item Sending phase: the WDAL receives from the main thread (main application logic depending on the ECU functionality) a tuple $(protocol,MAC, payload)$ representing the destination to which send the payload using that chosen protocol. If the secure communication is required the payload will be buffered and the handshake mechanism will be started in order to establish the unidirectional secure session. Once established all the buffered data is flushed into the SAWL layer, encrypting each message and producing a secure packet. Otherwise in the insecure way, the received payload will simply be sent over the air. 
+    \item Receiving phase: each protocol will receive a stream of bytes that must be serialized and interpreted correctly. If the packet received is secure handle the decryption phase using the session established with that particular peer (source MAC for HaLow and ESP-NOW or SessionID for LoRa) in order to obtain the original plaintext. Note that this system is also preventing packet id modification
+    \begin{itemize}
+        \item Secure $\to$ Insecure/Handshake this will actually generate an error in the deserialization of the message, since both messages have a required structure and size, or better into a wrong MAC address lookup in the table discarding the whole packet since it's not destined to this particular ECU (MAC address mismatch) 
+        \item Insecure $\to$ Secure/Handshake: the missing SAWL headers or wrong structure of the packets will cause again the packet to be discarded, e.g. LoRa needs SessionID field, but again the lookup in the table will fail since the sessionID value isn't correct
+        \item Handshake $\to$ Secure/Insecure: in the first case the decryption phase will fail because of different symmetric key and associated data, while in the second a deserialization error will raise since the messages structures are way less small then an handshake packet
+    \end{itemize}
+\end{itemize}
+
+
+
+% Capitolo 7
+\chapter{Security Evaluation}
+
+The previous chapter reports the definition of the SAWL and WDAL layers.
+In this chapter the goal is to analyze the security constraints and requirements using formal languages specification and mathematical analysis of the used cryptographic primitives.
+
+
+\section{Formal verification}
+
+The system exploits a bidirectional relation between formal and programming languages.
+Since the context of application is mainly network security against a Dolev-Yao attacker the two best formal tools are Tamarin and ProVerif.
+The first one is mainly used to model complex algebraic properties like Diffie-Hellman, the other one for rapid and automated verification of secrecy and authentication properties.
+They use different logic paradigms, so a property (security constraint) definable in Tamarin can actually not be representable in ProVerif or viceversa, so the analysis was conducted in both languages.  \\
+The whole handshake mechanism has been written in both languages. 
+The security goals have been defined in the corresponding formal languages \cite{tudorache2026bridgingtheorypracticeexecutable} in order to be checked during the evaluation.
+Once verified all the required constraints (Y=yes, N=no), the actual implementation can be written in Rust, making sure that the actual concepts and definitions match. 
+Since the handshake mechanism uses already an AEAD encryption, the actual model of the data layer is implicitely defined. 
+
+
+\begin{enumerate}
+    \item (Y) Session Key Secrecy and Perfect Forward Secrecy: the key established at the end of the handshake must not be known by the attacker, so the confidentiality and integrity are actually respected, unless one of the long term private identity keys have been leaked before the session was established. This is verified because of the SIGMA handshake exploiting digital signatures to prevent man in the middle attack during the diffie-hellman exchange.
+    \item (Y) Injective Agreement: there must not be a way in which the final session key is established by some packet injection from a third party, not the two involved. The handshake transcript is useful to proove this.
+    \item (Y) Key Compromise Impersonation: even if the initiator long term identiy key has been compromised, a third party cannot impersonate the responder because of its own unforgeable digital signature without its identity key.
+    \item (Y) Unknown Key Share: it's not possible that two different responders actually share the same session parameters. Proven by the identity binding using chip id and signatures.
+    \item (Y) Session Key Uniqueness: it must not be possible that two different sessions generate the same session key. This is ensured by the freshness of the nonce values used during the handshake.
+    \item (N) Post-compromise recovery: after a long-term identity key compromise all the future sessions must remain secure. This is not verified by construction of the system, since the long term keys have no logic to be revoked. This is a result of the discarded usage of the PKI where certificate revocation will actually help to make this property verified. The only way to implement this is to integrate a logic that changes also the long term keys after some time or after each session termination, but changing the signing keys will also require to change the verification keys (stored in the NVS). 
+    \item (N) Post Quantum resistance: it's still work in progress, but the implementation is easy since only the long term identity keys must be changed using Post Quantum Cryptography tools.
+\end{enumerate}
+
+\begin{lstlisting}
+// Example of security property
+// Tamarin Lemma
+lemma session_key_secrecy:
+  all-traces
+  "forall I R k #i. Secret(I, R, k) @ #i
+  -> not(exists #j. K(k) @ #j)
+    or (exists A #r. LtkReveal(A) @ #r and #r < #i)"
+
+// ProVerif Lemma
+query I: id, R: id, k: key;
+  event(SecretI(I, R, k)) && attacker(k)
+    ==> event(LtkReveal(I)) || event(LtkReveal(R)).
+query I: id, R: id, k: key;
+  event(SecretR(I, R, k)) && attacker(k)
+    ==> event(LtkReveal(I)) || event(LtkReveal(R)).
+\end{lstlisting}
+
+\section{Cryptoanalysis}
+
+The whole protocol represents an hybrid cryptosystem, where the asymmetric part is used during the handshake for both key agreement and digital signatures, and the symmetric one is used in the actual secure data exchange.
+\begin{itemize}
+    \item The hardware binding constraint is implemented using the silicon ID, that is by default provided in the NVS in recent esp32 modules but not for older ones. So the program generalizes this case and generates the actual ID using an hash function using a random salt (stored in the NVS) and the MAC address as the actual argument. By the property of pre image resistance of hash functions knowing the MAC adddress without the salt doesn't provide information about the hash result.
+    \item The key derivation functions are used to generated pseudo random values (session id, session key, epoch number), so the security of these fields depends on the actual implementation of these functions
+    \item AEAD is the strongest symmetric encryption, because it provides also ciphertext integrity using an Encrypt-then-MAC paradigm (XChaCha20Poly1305). The associated data is populated by lots of fields, one of the most importants are protocol id to ensure anti relocation, silicon ids for the hardware bindings and role id for the direction
+    \item The (key,nonce) reuse will actually generate a two-pad attack on the current stream cipher, and so each nonce must be granted to be unique. The rightmost 16Bytes are always sampled from the TRNG, so by the birthday paradox we have a probability of collision $\ge 0.5$ after $\simeq \sqrt{2^{16*8=128}} = 2^{64}$ that can be considered as computationally infeasible. The leftmost 8Bytes represent the counter, that is divided into $N$ bits for the monotonic part and $64-N$bits for the epoch counter value.
+    \begin{itemize}
+        \item Intra-session nonce uniqueness: this is exact by the deterministic nature of the monotonic counter with a maximum value $2^N-1$ that will make the session expire, otherwise the next increment will change a bit of the epoch counter. So inside a single session the nonce reuse problem will never verify.
+        \item Inter-session uniqueness: having $M=2^{64-N}$ possible counters the birthday paradox will likely find a collision in after $\simeq 2^{\frac{64-N}{2}}$ sessions, each one sending $2^N$ packets. So there are approximately needed in total $2^N*2^{\frac{64-N}{2}} = 2^{\frac{64+N}{2}}$ packets sent.
+        \item Full nonce collision: to have a full nonce collision there must be a collision on the epoch number and also on the 128bit random part. Given $k$ sessions, $P_{\text{full nonce collision}} \le \binom{k}{2} \cdot \frac{2^N}{M \cdot 2^{128}} = \binom{k}{2} \cdot 2^{2N - 192} = O(k^2 \cdot 2^{2N-192})$. Setting $N=32$ (so half of the 64 available bits of the counter) will generate $M\simeq 2^{16} $ and so the full nonce reuse probability reaching $2^{-97}$. This probability is better then the standard ChaCha20 stream cipher using a 96bit nonce, for which the birthday paradox will generate $\simeq 2^{48}$. 
+        \item Note that the full nonce collision isn't actually a problem, because it must occur in two different sessions (by the intra-session deterministic nature). By the session key uniqueness property the keys are different in those different sessions and so the two-pad attack isn't actually feasible. 
+    \end{itemize}
+\end{itemize}
+
+\section{Comparison with state-of-the-art protocols}
+
+Regarding the security goals, SAWL it's the best protocol at link layer providing all the security goals, but provides less then protocols using the IP stack, e.g. TLS or IPSec provide also the SG-11 post compromise secrecy thanks to the PKI. \\
+Since some of the requirements are to operate outside of the IP stack (to prevent remote access), prevent traffic analysis and reduce as much as possible interferences during the communication, the SAWL/WDAL protcol actually behaves very well using HaLow as the actual telemetry protocol, exploiting a differente frequency and bandwidth while keeping a decent bitrate for the current application context and purposes. 
+
+\begin{table}[htbp]
+\centering
+\caption{Security Goal Comparison by Protocol Layer}
+\label{tab:security-goals-layers}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\textwidth}{llccccc}
+\toprule
+\textbf{Layer} & \textbf{Protocol} & \textbf{SG-1} & \textbf{SG-2/3} & \textbf{SG-4} & \textbf{SG-5} & \textbf{SG-6} \\
+\midrule
+Link & ESP-NOW native & B & A & B & C & C \\
+Link & WPA3-Personal (SAE) & B & A & A & A & B \\
+Link & 802.15.4 / Thread & B & B & B & C & C \\
+Link & BLE Secure Conn. & B & A & A & B & B \\
+Link & LoRaWAN 1.1 & B & B & B & C & C \\
+Network & IPsec (IKEv2+ESP) & A & A & A & A & A \\
+Network & WireGuard & A & A & A & A & A \\
+Transport & TLS 1.3 (mutual) & A & A & A & A & A \\
+Transport & DTLS 1.3 & A & A & A & A & A \\
+Application & EDHOC + OSCORE & A & A & A & A & A \\
+Vehicular & AUTOSAR SecOC & C & B & A & C & C \\
+\textbf{This work} & \textbf{SAWL / WDAL} & \textbf{A} & \textbf{A} & \textbf{A} & \textbf{A} & \textbf{A} \\
+\bottomrule
+\end{tabularx}
+
+\vspace{0.5em}
+\footnotesize
+\textbf{Legend:} A: Native support; B: Partial/Conditional; C: Absent.
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Security Goal Evaluation Matrix}
+\label{tab:security-goals}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\textwidth}{lcccccc}
+\toprule
+\textbf{Protocol} & \textbf{SG-7} & \textbf{SG-8} & \textbf{SG-9} & \textbf{SG-10} & \textbf{SG-11} & \textbf{SG-12} \\
+\midrule
+ESP-NOW native & C & C & C & D & C & D \\
+WPA3-Personal (SAE) & B & C & C & A & B & C \\
+IEEE 802.15.4 / Thread & B & C & C & C & B & D \\
+BLE LE Secure Connections & B & C & B & C & B & C \\
+LoRaWAN 1.1 & B & C & C & C & B & D \\
+IPsec (IKEv2 + ESP) & B & C & B & A & A & B \\
+WireGuard & B & C & B & A & B & B \\
+TLS 1.3 (mutual) & C & C & B & B & A & B \\
+DTLS 1.3 & C & C & B & A & A & B \\
+EDHOC + OSCORE & B & B & B & B & B & C \\
+AUTOSAR SecOC & B & C & C & D & B & D \\
+\textbf{SAWL / WDAL} & \textbf{A} & \textbf{A} & \textbf{B} & \textbf{B} & \textbf{C} & \textbf{C} \\
+\bottomrule
+\end{tabularx}
+
+\vspace{0.5em}
+\footnotesize
+\textbf{Legend:} A: Native support; B: Partial/Conditional; C: Absent; D: Not applicable.
+\end{table}
+
+\chapter{Conclusions and Recommendations}
+
+One of the most controversial choices made for the implementation of this protocol is to operate below the IP stack.
+As analyzed before, for link security purposes the SAWL/WDAL provide the best results, but as an overall result the removal of the IP stack is  
+actually penalizing providing no post compromise secrey (due to the omission of the PKI). \\
+The current best choice of protocol is HaLow due to the highest bitrate, MTU, radius and sub-GHz frequency, making it less prone to interferences with respect to other protocols. 
+The most important recommendation is to integrate the LTE wireless protocol, working with the IP stack, in order to remove the unuseful bridge ECU since the publication of the data in the remote server will be handled directly by the telemetry or TSAC unit devices. 
+
+% Indice delle figure e tabelle
+\listoffigures
+\listoftables
+
+% Bibliografia
+\printbibliography
+
+\end{document}
